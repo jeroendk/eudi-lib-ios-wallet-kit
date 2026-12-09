@@ -198,15 +198,35 @@ struct AuthorizedRequestData: Codable {
 	let accessToken: IssuanceAccessToken
 	let refreshToken: IssuanceRefreshToken?
 	let timeStamp: TimeInterval
+	/// Credential identifiers per credential configuration, from the token
+	/// response. A credential request must name one of them while the token
+	/// is used (OpenID4VCI 1.0 section 8.2). Absent in data stored before
+	/// this field existed.
+	let credentialIdentifiers: [String: [String]]?
 
 	init(from authorized: AuthorizedRequest) {
 		self.accessToken = authorized.accessToken
 		self.refreshToken = authorized.refreshToken
 		self.timeStamp = authorized.timeStamp
+		let identifiers = (authorized.credentialIdentifiers ?? [:])
+			.filter { !$0.value.isEmpty }
+			.reduce(into: [String: [String]]()) { $0[$1.key.value] = $1.value.map(\.value) }
+		self.credentialIdentifiers = identifiers.isEmpty ? nil : identifiers
 	}
 
 	func toAuthorizedRequest() -> AuthorizedRequest {
-		AuthorizedRequest(accessToken: accessToken, refreshToken: refreshToken, credentialIdentifiers: nil, timeStamp: timeStamp, dPopNonce: nil, grantType: nil)
+		AuthorizedRequest(accessToken: accessToken, refreshToken: refreshToken, credentialIdentifiers: restoredCredentialIdentifiers, timeStamp: timeStamp, dPopNonce: nil, grantType: nil)
+	}
+
+	private var restoredCredentialIdentifiers: AuthorizationDetailsIdentifiers? {
+		guard let credentialIdentifiers else { return nil }
+		var restored: AuthorizationDetailsIdentifiers = [:]
+		for (configuration, identifiers) in credentialIdentifiers {
+			guard let configurationIdentifier = try? CredentialConfigurationIdentifier(value: configuration) else { continue }
+			let values = identifiers.compactMap { try? CredentialIdentifier(value: $0) }
+			if !values.isEmpty { restored[configurationIdentifier] = values }
+		}
+		return restored.isEmpty ? nil : restored
 	}
 }
 
